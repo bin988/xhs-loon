@@ -19,6 +19,10 @@ Loon 的「小红书 · 单张」通知正文是一个短 JSON：
 | `l` | 实况视频 URL（无则空串） |
 | `v` | 笔记视频 URL（只有视频项有） |
 
+> `u` / `l` / `v` 可能是两种形式：短的原图/备份链，或本机短链
+> `https://edith.xiaohongshu.com/xhsdl/<token>`。两种都直接丢给「获取 URL 内容」即可——
+> 下载短链时 Loon 会在手机上 302 到真正的签名 CDN 地址，快捷指令不需要额外动作。
+
 动作：
 
 1. **从输入获取词典**（Get Dictionary from Input）
@@ -45,7 +49,7 @@ shortcuts://run-shortcut?name=小红书源文件&input=text&text=<payload>
 | `f` | 文件名基名，`作者_小红书号_标题`（已清洗非法字符，最多 80 字） |
 | `i` | 图片 URL 数组 |
 | `l` | 实况视频 URL 数组，与 `i` 一一对应；非实况位置为空串 |
-| `v` | 笔记视频 URL（最高清备份链，https；没有则空字符串） |
+| `v` | 笔记视频 URL（最高清备份链；若超长则是本机短链；没有则空字符串） |
 | `s` | 分享长链 |
 | `id` | note_id |
 

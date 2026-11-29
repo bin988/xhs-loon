@@ -255,3 +255,87 @@ test('每次运行只调用一次 $done', () => {
   env.run({ url: 'https://edith.xiaohongshu.com/api/sns/v1/note/metrics_report', method: 'POST', reqBody: '{}' });
   assert.deepEqual(env.dones.map(function () { return 1; }), [1, 1, 1]);
 });
+
+// ---- 超长签名 URL -> 本机短链 -------------------------------------------
+
+const ID_LONG = 'cccccccccccccccccccccccc';
+const URL_CACHE_LONG = 'https://rec.xiaohongshu.com/api/sns/v4/note/videofeed?long=1';
+const LONG_VIDEO = 'https://sns-video-bd.xhscdn.com/stream/79/110/258/01e5'
+  + 'a'.repeat(300) + '.mp4?sign=' + 'b'.repeat(200) + '&t=6a1234&origin_video_key=abc';
+
+function longVideoFeed() {
+  return JSON.stringify({
+    data: [{
+      id: ID_LONG,
+      type: 'video',
+      title: '超长链接',
+      user: { nickname: '作者C' },
+      images_list: [{ original: 'https://sns-na-i2.xhscdn.com/cover' }],
+      video_info_v2: { media: { stream: { h265: [{
+        width: 2160, height: 3840, avg_bitrate: 6000000, video_codec: 'hevc',
+        master_url: LONG_VIDEO,
+      }] } } },
+    }],
+  });
+}
+
+function triggerLongVideo(env) {
+  env.run({ url: URL_CACHE_LONG, respBody: longVideoFeed() });
+  env.run({ url: URL_LIKE, method: 'POST', reqBody: 'oid=discovery.' + ID_LONG });
+  env.run({ url: URL_LIKE, method: 'POST', reqBody: '', respBody: '{"data":{"inlikes":true}}' });
+  return itemNotices(env).filter(function (n) { return JSON.parse(n.content).n === 0; })[0];
+}
+
+test('超长视频 URL 换成短链，通知正文不超过 300 字', () => {
+  const env = newEnv();
+  const videoNotice = triggerLongVideo(env);
+  assert.ok(videoNotice, '应有视频项通知');
+  const item = JSON.parse(videoNotice.content);
+  assert.match(item.v, /^https:\/\/edith\.xiaohongshu\.com\/xhsdl\/[a-z0-9]+$/);
+  assert.ok(videoNotice.content.length < 300, '正文 ' + videoNotice.content.length + ' 字');
+  assert.ok(videoNotice.attach.openUrl.length < 500, 'openUrl ' + videoNotice.attach.openUrl.length);
+  assert.ok(videoNotice.attach.clipboard.length < 300);
+  const links = JSON.parse(env.store['xhs_links_v1']);
+  const tok = item.v.split('/').pop();
+  assert.equal(links[tok].u, LONG_VIDEO, '短链指向原始签名 URL');
+});
+
+test('汇总通知里的视频 URL 也用短链', () => {
+  const env = newEnv();
+  triggerLongVideo(env);
+  const p = JSON.parse(summaryNotice(env).attach.clipboard);
+  assert.match(p.v, /^https:\/\/edith\.xiaohongshu\.com\/xhsdl\//);
+  assert.ok(summaryNotice(env).attach.openUrl.length < 700);
+});
+
+test('请求短链时返回 302 跳转到原始 URL', () => {
+  const env = newEnv();
+  triggerLongVideo(env);
+  const links = JSON.parse(env.store['xhs_links_v1']);
+  const tok = Object.keys(links)[0];
+  env.run({ url: 'https://edith.xiaohongshu.com/xhsdl/' + tok, method: 'GET' });
+  const done = env.dones[env.dones.length - 1];
+  assert.equal(done.response.status, 302);
+  assert.equal(done.response.headers.Location, LONG_VIDEO);
+});
+
+test('未知短链返回 404，且只调用一次 $done', () => {
+  const env = newEnv();
+  env.run({ url: 'https://edith.xiaohongshu.com/xhsdl/nosuchtoken', method: 'GET' });
+  assert.equal(env.dones.length, 1);
+  assert.equal(env.dones[0].response.status, 404);
+});
+
+test('短链超过 24 小时失效', () => {
+  const env = newEnv();
+  env.store['xhs_links_v1'] = JSON.stringify({ oldtok: { u: LONG_VIDEO, ts: 1 } });
+  env.run({ url: 'https://edith.xiaohongshu.com/xhsdl/oldtok', method: 'GET' });
+  assert.equal(env.dones[0].response.status, 404);
+});
+
+test('短图片 URL 不进短链表', () => {
+  const env = newEnv();
+  env.run({ url: URL_CACHE_IMG, respBody: fixture('imagefeed.json') });
+  env.run({ url: URL_COLLECT, method: 'POST', reqBody: JSON.stringify({ note_id: ID_IMG }) });
+  assert.equal(env.store['xhs_links_v1'], undefined, '短 URL 不占用存储');
+});

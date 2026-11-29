@@ -401,9 +401,18 @@ var CACHE_KEY = 'xhs_cache_v1';
 var DONE_KEY = 'xhs_done_v1';
 var PENDING_KEY = 'xhs_pending_like_v1';
 var WANTED_KEY = 'xhs_wanted_v1';
+var LINK_KEY = 'xhs_links_v1';
 var CACHE_CAP = 20;
 var DONE_TTL = 12 * 60 * 60 * 1000;
 var WANTED_TTL = 10 * 60 * 1000;
+
+// 通知正文有长度上限（长视频签名链 ~600 字会超），超长媒体 URL 换成本机短链：
+// 快捷指令请求 https://edith.xiaohongshu.com/xhsdl/<token>，Loon 在设备上直接 302 到原始 URL。
+var LINK_HOST = 'https://edith.xiaohongshu.com/xhsdl/';
+var LINK_MAX_URL = 160;
+var LINK_TTL = 24 * 60 * 60 * 1000;
+var LINK_CAP = 300;
+var LINK_RE = /^https?:\/\/edith\.xiaohongshu\.com\/xhsdl\/([a-z0-9]{4,16})(?:[?#]|$)/;
 
 var CACHE_RE = /\/api\/sns\/(?:v1\/note\/(?:imagefeed|detailfeed\/preload)|v4\/note\/videofeed|v6\/homefeed)(?:[?#]|$)/;
 var LIKE_RE = /\/api\/sns\/v1\/note\/like(?:[?#]|$)/;
@@ -439,6 +448,66 @@ function findNote(id) {
   return null;
 }
 
+var LINK_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+
+function randomToken() {
+  var s = '';
+  for (var i = 0; i < 8; i++) {
+    s += LINK_CHARS.charAt(Math.floor(Math.random() * LINK_CHARS.length));
+  }
+  return s;
+}
+
+function pruneLinks(links, now) {
+  var keys = [];
+  for (var k in links) {
+    if (!Object.prototype.hasOwnProperty.call(links, k)) continue;
+    var rec = links[k];
+    if (!rec || typeof rec.u !== 'string') continue;
+    if (now - (rec.ts || 0) > LINK_TTL) continue;
+    keys.push(k);
+  }
+  keys.sort(function (a, b) { return (links[b].ts || 0) - (links[a].ts || 0); });
+  var out = {};
+  var cap = keys.length < LINK_CAP ? keys.length : LINK_CAP;
+  for (var i = 0; i < cap; i++) out[keys[i]] = links[keys[i]];
+  return out;
+}
+
+function makeShortener(links, now) {
+  var byUrl = {};
+  var used = false;
+  return {
+    shorten: function (u) {
+      if (typeof u !== 'string' || !u) return '';
+      if (u.length <= LINK_MAX_URL) return u;
+      if (u.indexOf(LINK_HOST) === 0) return u;
+      if (byUrl[u]) return byUrl[u];
+      var tok = randomToken();
+      while (Object.prototype.hasOwnProperty.call(links, tok)) tok = randomToken();
+      links[tok] = { u: u, ts: now };
+      var short = LINK_HOST + tok;
+      byUrl[u] = short;
+      used = true;
+      return short;
+    },
+    used: function () { return used; }
+  };
+}
+
+function shortLinkResponse(url) {
+  var m = String(url || '').match(LINK_RE);
+  if (!m) return null;
+  var links = readJSON(LINK_KEY, {});
+  var rec = links[m[1]];
+  var headers = { 'Content-Type': 'text/plain', 'Content-Length': '0', 'Cache-Control': 'no-store' };
+  if (!rec || typeof rec.u !== 'string' || Date.now() - (rec.ts || 0) > LINK_TTL) {
+    return { status: 404, headers: headers, body: '' };
+  }
+  headers.Location = rec.u;
+  return { status: 302, headers: headers, body: '' };
+}
+
 function trigger(note, source) {
   if (!note || !isNoteId(note.id)) return false;
   var now = Date.now();
@@ -449,6 +518,17 @@ function trigger(note, source) {
   }
 
   var payload = buildPayload(note);
+  var links = readJSON(LINK_KEY, {});
+  var shortener = makeShortener(links, now);
+  for (var pi = 0; pi < payload.i.length; pi++) {
+    payload.i[pi] = shortener.shorten(payload.i[pi]);
+  }
+  for (var pl = 0; pl < payload.l.length; pl++) {
+    payload.l[pl] = shortener.shorten(payload.l[pl]);
+  }
+  payload.v = shortener.shorten(payload.v);
+  if (shortener.used()) writeJSON(LINK_KEY, pruneLinks(links, now));
+
   var title = note.title || note.id;
   var count = payload.i.length;
   var liveCount = 0;
@@ -635,9 +715,19 @@ function requestResult() {
 
 function main() {
   var isResponse = typeof $response !== 'undefined';
-  try {
-    var url = ($request && $request.url) || '';
+  var url = ($request && $request.url) || '';
 
+  // 短链请求：不出网，直接在本机回 302 / 404（只走一次 $done）
+  if (!isResponse && LINK_RE.test(url)) {
+    var resp = null;
+    try {
+      resp = shortLinkResponse(url);
+    } catch (e) {}
+    $done({ response: resp || { status: 500, headers: {}, body: '' } });
+    return;
+  }
+
+  try {
     if (isResponse && CACHE_RE.test(url)) handleCache();
     else if (!isResponse && LIKE_RE.test(url)) handleLikeRequest();
     else if (isResponse && LIKE_RE.test(url)) handleLikeResponse();

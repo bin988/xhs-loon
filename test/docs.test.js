@@ -19,7 +19,7 @@ test('README 有安装/更新/排查/隐私', () => {
 test('README 有插件 URL、脚本版本号与“必须点通知”限制', () => {
   const t = read('README.md');
   assert.ok(t.includes('https://raw.githubusercontent.com/bin988/xhs-loon/main/xhs.plugin'));
-  assert.ok(t.includes('?v=20261132'));
+  assert.ok(t.includes('?v=20261133'));
   assert.ok(t.includes('点通知'));
   assert.ok(t.includes('12 小时'));
 });
@@ -82,4 +82,14 @@ test('文档覆盖实况视频与文件名规则', () => {
   }
   assert.ok(readme.includes('文件名'));
   assert.ok(recipe.includes('作者_小红书号_标题'));
+});
+
+test('文档说明超长媒体 URL 走本机短链', () => {
+  const readme = read('README.md');
+  const recipe = read('shortcut-recipe.md');
+  for (const t of [readme, recipe]) {
+    assert.ok(t.includes('xhsdl'), 'short link path');
+    assert.ok(t.includes('302'), 'redirect status');
+  }
+  assert.ok(readme.includes('通知正文长度') || readme.includes('推送正文长度'));
 });

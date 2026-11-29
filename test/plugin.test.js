@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const FILE = path.join(__dirname, '..', 'xhs.plugin');
-const SCRIPT_URL = 'https://raw.githubusercontent.com/bin988/xhs-loon/main/xhs.js?v=20261132';
+const SCRIPT_URL = 'https://raw.githubusercontent.com/bin988/xhs-loon/main/xhs.js?v=20261133';
 
 test('头部与 MITM（Loon 不用 Surge 的 %APPEND%）', () => {
   const text = fs.readFileSync(FILE, 'utf8');
@@ -16,10 +16,10 @@ test('头部与 MITM（Loon 不用 Surge 的 %APPEND%）', () => {
   assert.ok(!text.includes('%APPEND%'), 'Loon 不使用 %APPEND%');
 });
 
-test('8 条脚本规则且 URL 带版本号', () => {
+test('9 条脚本规则且 URL 带版本号', () => {
   const text = fs.readFileSync(FILE, 'utf8');
   const lines = text.split('\n').filter(function (l) { return /^https?-(request|response)\s/.test(l); });
-  assert.equal(lines.length, 8);
+  assert.equal(lines.length, 9);
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     assert.ok(l.includes('script-path=' + SCRIPT_URL), 'script-path: ' + l);
@@ -38,6 +38,7 @@ test('规则覆盖 4 个缓存接口 + 3 个触发接口（like 双规则）', (
   assert.match(text, /^http-response .*note\/like/m);
   assert.match(text, /^http-request .*note\/collect/m);
   assert.match(text, /^http-request .*share\/content/m);
+  assert.match(text, /^http-request .*\/xhsdl\//m);
 });
 
 test('公库不含真实 token', () => {
